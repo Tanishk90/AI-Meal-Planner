@@ -14,6 +14,7 @@ from app.schemas import (
 from app.services.recipe_matcher import (
     build_recipe_detail,
     build_recipe_summary,
+    get_expiring_fridge_items,
     match_and_rank_recipes,
 )
 
@@ -46,9 +47,13 @@ def match_recipes(
         raw_ingredients=payload.ingredients,
         vegetarian_only=payload.vegetarian_only,
         max_cooking_time=payload.max_cooking_time,
+        prioritize_expiring=payload.prioritize_expiring,
+        use_saved_inventory=payload.use_saved_inventory,
     )
+    _, expiring_names = get_expiring_fridge_items(db)
     return RecipeMatchResponse(
         normalized_input=normalized_input,
+        expiring_soon_ingredients=expiring_names,
         total_results=len(matched),
         recipes=matched,
     )

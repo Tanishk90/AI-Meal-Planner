@@ -5,8 +5,43 @@ export interface DetectedIngredient {
   name: string;
   normalized_name: string;
   confidence: ConfidenceLevel;
+  confidence_score?: number | null;
   uncertain: boolean;
   note?: string | null;
+  expires_on?: string | null;
+}
+
+export interface FridgeIngredientInput {
+  name: string;
+  confidence: ConfidenceLevel;
+  confidence_score?: number | null;
+  uncertain: boolean;
+  note?: string | null;
+  expires_on?: string | null;
+  source: "ai" | "demo" | "manual";
+}
+
+export interface FridgeIngredient {
+  id: number;
+  name: string;
+  normalized_name: string;
+  confidence: ConfidenceLevel;
+  confidence_score?: number | null;
+  uncertain: boolean;
+  note?: string | null;
+  expires_on?: string | null;
+  days_until_expiry?: number | null;
+  is_expiring_soon: boolean;
+  source: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FridgeInventoryResponse {
+  total_items: number;
+  needs_review_count: number;
+  expiring_soon_count: number;
+  items: FridgeIngredient[];
 }
 
 export interface ScanFridgeResponse {
@@ -37,6 +72,8 @@ export interface MatchedRecipe extends RecipeSummary {
   total_required: number;
   available_ingredients: string[];
   missing_ingredients: string[];
+  expiring_ingredients_used?: string[];
+  expiring_match_count?: number;
 }
 
 export interface RecipeIngredient {
@@ -54,6 +91,7 @@ export interface RecipeDetail extends RecipeSummary {
 
 export interface RecipeMatchResponse {
   normalized_input: string[];
+  expiring_soon_ingredients?: string[];
   total_results: number;
   recipes: MatchedRecipe[];
 }
@@ -96,6 +134,7 @@ export interface ShoppingListItem {
 export interface ShoppingListResponse {
   total_items: number;
   total_planned_meals: number;
+  fridge_items_used?: number;
   items: ShoppingListItem[];
 }
 

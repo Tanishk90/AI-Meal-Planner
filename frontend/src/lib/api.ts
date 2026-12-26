@@ -1,5 +1,8 @@
 import type {
   DayOfWeek,
+  FridgeIngredient,
+  FridgeIngredientInput,
+  FridgeInventoryResponse,
   HealthResponse,
   MealPlanEntry,
   MealSlot,
@@ -73,10 +76,51 @@ export async function scanFridgePhoto(file: File): Promise<ScanFridgeResponse> {
   });
 }
 
+export async function getFridgeInventory(): Promise<FridgeInventoryResponse> {
+  return request<FridgeInventoryResponse>("/api/fridge-ingredients", {
+    cache: "no-store",
+  });
+}
+
+export async function saveFridgeInventory(
+  ingredients: FridgeIngredientInput[]
+): Promise<FridgeInventoryResponse> {
+  return request<FridgeInventoryResponse>("/api/fridge-ingredients", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ingredients }),
+  });
+}
+
+export async function patchFridgeIngredient(
+  id: number,
+  patch: {
+    name?: string;
+    uncertain?: boolean;
+    note?: string | null;
+    expires_on?: string | null;
+    clear_expiry?: boolean;
+  }
+): Promise<FridgeIngredient> {
+  return request<FridgeIngredient>(`/api/fridge-ingredients/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteFridgeIngredient(id: number): Promise<void> {
+  return request<void>(`/api/fridge-ingredients/${id}`, {
+    method: "DELETE",
+  });
+}
+
 export async function matchRecipes(params: {
   ingredients: string[];
   vegetarianOnly: boolean;
   maxCookingTime: number | null;
+  prioritizeExpiring?: boolean;
+  useSavedInventory?: boolean;
 }): Promise<RecipeMatchResponse> {
   return request<RecipeMatchResponse>("/api/recipes/match", {
     method: "POST",
@@ -85,6 +129,8 @@ export async function matchRecipes(params: {
       ingredients: params.ingredients,
       vegetarian_only: params.vegetarianOnly,
       max_cooking_time: params.maxCookingTime,
+      prioritize_expiring: Boolean(params.prioritizeExpiring),
+      use_saved_inventory: Boolean(params.useSavedInventory),
     }),
   });
 }
@@ -142,10 +188,16 @@ export async function deleteMealPlanEntry(entryId: number): Promise<void> {
   return request<void>(`/api/meal-plan/${entryId}`, { method: "DELETE" });
 }
 
-export async function getShoppingList(availableIngredients: string[]): Promise<ShoppingListResponse> {
+export async function getShoppingList(
+  availableIngredients: string[],
+  includeSavedFridge = false
+): Promise<ShoppingListResponse> {
   return request<ShoppingListResponse>("/api/meal-plan/shopping-list", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ available_ingredients: availableIngredients }),
+    body: JSON.stringify({
+      available_ingredients: availableIngredients,
+      include_saved_fridge: includeSavedFridge,
+    }),
   });
 }

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
-from app.models import MealPlanEntry, Recipe, SavedRecipe
+from app.models import FridgeIngredient, MealPlanEntry, Recipe, SavedRecipe
 from app.schemas import (
     DAYS_OF_WEEK,
     MEAL_SLOTS,
@@ -11,6 +11,7 @@ from app.schemas import (
     ShoppingListRequest,
     ShoppingListResponse,
 )
+from app.services.ingredient_normalizer import normalize_ingredient_list
 from app.services.recipe_matcher import build_recipe_summary, generate_shopping_list
 
 router = APIRouter(prefix="/api", tags=["planner"])
@@ -91,9 +92,19 @@ def get_shopping_list(
     payload: ShoppingListRequest,
     db: Session = Depends(get_db),
 ) -> ShoppingListResponse:
-    total_planned, items = generate_shopping_list(db=db, available_ingredients=payload.available_ingredients)
+    total_planned, items = generate_shopping_list(
+        db=db,
+        available_ingredients=payload.available_ingredients,
+        include_saved_fridge=payload.include_saved_fridge,
+    )
+    used_set = set(normalize_ingredient_list(payload.available_ingredients))
+    if payload.include_saved_fridge:
+        used_set.update(
+            row[0] for row in db.query(FridgeIngredient.normalized_name).all() if row[0]
+        )
     return ShoppingListResponse(
         total_items=len(items),
         total_planned_meals=total_planned,
+        fridge_items_used=len(used_set),
         items=items,
     )

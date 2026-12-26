@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.database import Base, SessionLocal, engine
 from app.routers import planner, recipes, scan
 from app.seed_data import seed_database

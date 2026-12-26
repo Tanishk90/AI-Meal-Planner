@@ -4,6 +4,7 @@ import React, { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   Bookmark,
   CalendarPlus,
@@ -43,15 +44,33 @@ function RecipeDetailContent() {
   const params = useParams<{ id: string }>();
   const recipeId = Number(params.id);
   const isValidId = Number.isFinite(recipeId);
-  const { confirmedIngredients, ingredients } = useFridge();
+  const { confirmedIngredients, ingredients, inventoryItems, bumpPlannerVersion } = useFridge();
 
   const availableNormalized = useMemo(() => {
-    const list =
-      confirmedIngredients.length > 0
-        ? confirmedIngredients
-        : ingredients.map((i) => i.name);
-    return new Set(list.map((s) => s.toLowerCase().trim()));
-  }, [confirmedIngredients, ingredients]);
+    const keys = new Set<string>();
+    for (const name of confirmedIngredients) {
+      keys.add(name.toLowerCase().trim());
+    }
+    for (const ing of ingredients) {
+      keys.add(ing.name.toLowerCase().trim());
+      if (ing.normalized_name) keys.add(ing.normalized_name.toLowerCase().trim());
+    }
+    for (const item of inventoryItems) {
+      keys.add(item.name.toLowerCase().trim());
+      keys.add(item.normalized_name.toLowerCase().trim());
+    }
+    return keys;
+  }, [confirmedIngredients, ingredients, inventoryItems]);
+
+  const expiringNormalized = useMemo(
+    () =>
+      new Set(
+        inventoryItems
+          .filter((item) => item.is_expiring_soon)
+          .map((item) => item.normalized_name.toLowerCase().trim())
+      ),
+    [inventoryItems]
+  );
 
   const [recipe, setRecipe] = useState<RecipeDetail | null>(null);
   const [loading, setLoading] = useState(isValidId);
@@ -102,6 +121,7 @@ function RecipeDetailContent() {
         ? await unsaveRecipe(recipe.id)
         : await saveRecipe(recipe.id);
       setRecipe({ ...recipe, is_saved: res.is_saved });
+      bumpPlannerVersion();
     } catch (err) {
       if (err instanceof ApiError) {
         setError({ message: err.message, isNetwork: err.isNetworkError });
@@ -123,6 +143,7 @@ function RecipeDetailContent() {
         recipeId: recipe.id,
       });
       setRecipe({ ...recipe, is_saved: true });
+      bumpPlannerVersion();
       setPlanSuccess(`Added "${recipe.title}" to ${selectedDay} (${selectedSlot}).`);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -142,7 +163,7 @@ function RecipeDetailContent() {
       <div className="space-y-4">
         <Link
           href="/recipes"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-[#2D6A4F] hover:underline"
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2D6A4F] hover:underline"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to recipes
@@ -162,7 +183,7 @@ function RecipeDetailContent() {
     <div className="space-y-6">
       <Link
         href="/recipes"
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-[#2D6A4F] hover:underline"
+        className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2D6A4F] hover:underline"
       >
         <ArrowLeft className="h-4 w-4" />
         Back to recipe results
@@ -177,39 +198,43 @@ function RecipeDetailContent() {
       )}
 
       {/* Recipe header card */}
-      <section className="grid gap-6 overflow-hidden rounded-3xl border border-[#E5DCCD] bg-white p-5 shadow-sm sm:p-7 lg:grid-cols-12">
-        <div className="overflow-hidden rounded-2xl bg-[#F3ECE1] lg:col-span-5">
+      <section className="grid gap-6 overflow-hidden rounded-3xl border border-[#EAE6DC] bg-[#F8F5EE] p-5 shadow-xs sm:p-7 lg:grid-cols-12">
+        <div className="overflow-hidden rounded-2xl bg-[#EFECE3] aspect-[16/10] self-center lg:col-span-5">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={recipe.image_url}
             alt={recipe.title}
-            className="h-full max-h-80 w-full object-cover"
+            className="h-full w-full object-cover"
           />
         </div>
 
         <div className="flex flex-col justify-between space-y-4 lg:col-span-7">
           <div>
-            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#5C6460]">
-              <span className="rounded-full bg-[#F3ECE1] px-3 py-1">{recipe.cuisine}</span>
-              <span className="rounded-full bg-[#F3ECE1] px-3 py-1">{recipe.meal_category}</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+              <span className="rounded-lg bg-[#FDE28A] px-3 py-1 text-[#4A3604]">
+                {recipe.cuisine}
+              </span>
+              <span className="rounded-lg bg-[#EAF5DF] px-3 py-1 text-[#1B4332]">
+                {recipe.meal_category}
+              </span>
               {recipe.is_vegetarian ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#E8F3EC] px-3 py-1 text-[#1B4332]">
+                <span className="inline-flex items-center gap-1 rounded-lg border border-[#E5E0D3] bg-white px-3 py-1 text-[#2D6A4F]">
                   <Leaf className="h-3.5 w-3.5" />
                   Vegetarian
                 </span>
               ) : (
-                <span className="rounded-full bg-stone-100 px-3 py-1 text-stone-700">
-                  Non-Veg / Egg
+                <span className="rounded-lg border border-[#E5E0D3] bg-white px-3 py-1 text-[#5C6460]">
+                  Egg / Non-Veg
                 </span>
               )}
             </div>
 
-            <h1 className="mt-3 text-2xl font-extrabold text-[#1F2924] sm:text-3xl">
+            <h1 className="mt-3 text-2xl font-extrabold text-[#1E241E] sm:text-3xl">
               {recipe.title}
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-[#5C6460]">{recipe.description}</p>
 
-            <div className="mt-4 flex flex-wrap gap-4 text-sm font-medium text-[#37423C]">
+            <div className="mt-4 flex flex-wrap gap-4 text-sm font-semibold text-[#37423C]">
               <span className="inline-flex items-center gap-1.5">
                 <Clock className="h-4 w-4 text-[#2D6A4F]" />
                 {recipe.cooking_time_minutes} minutes
@@ -221,16 +246,16 @@ function RecipeDetailContent() {
             </div>
           </div>
 
-          <div className="space-y-3 border-t border-[#F0E8DC] pt-4">
+          <div className="space-y-3 border-t border-[#E5E0D3] pt-4">
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 disabled={saving}
                 onClick={handleToggleSave}
-                className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
+                className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition ${
                   recipe.is_saved
-                    ? "border-[#2D6A4F] bg-[#E8F3EC] text-[#1B4332]"
-                    : "border-[#D6CBB8] bg-white text-[#1F2924] hover:bg-[#F3ECE1]"
+                    ? "border-[#2D6A4F] bg-[#EAF5DF] text-[#1B4332]"
+                    : "border-[#DED8C8] bg-white text-[#1E241E] hover:bg-[#EFECE3]"
                 }`}
               >
                 <Bookmark className={`h-4 w-4 ${recipe.is_saved ? "fill-current" : ""}`} />
@@ -243,7 +268,7 @@ function RecipeDetailContent() {
                 aria-label="Day of week"
                 value={selectedDay}
                 onChange={(e) => setSelectedDay(e.target.value as DayOfWeek)}
-                className="rounded-xl border border-[#D6CBB8] bg-[#FAF6F0] px-3 py-2 text-sm font-medium text-[#1F2924]"
+                className="rounded-xl border border-[#DED8C8] bg-white px-3 py-2 text-sm font-semibold text-[#1E241E]"
               >
                 {DAYS.map((day) => (
                   <option key={day} value={day}>
@@ -256,7 +281,7 @@ function RecipeDetailContent() {
                 aria-label="Meal slot"
                 value={selectedSlot}
                 onChange={(e) => setSelectedSlot(e.target.value as MealSlot)}
-                className="rounded-xl border border-[#D6CBB8] bg-[#FAF6F0] px-3 py-2 text-sm font-medium text-[#1F2924]"
+                className="rounded-xl border border-[#DED8C8] bg-white px-3 py-2 text-sm font-semibold text-[#1E241E]"
               >
                 {SLOTS.map((slot) => (
                   <option key={slot.value} value={slot.value}>
@@ -268,7 +293,7 @@ function RecipeDetailContent() {
               <button
                 type="submit"
                 disabled={addingPlan}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2D6A4F] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#1B4332] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#C2EB74] px-4 py-2 text-sm font-bold text-[#1E241E] shadow-xs hover:bg-[#B2DF5C] disabled:opacity-60"
               >
                 <CalendarPlus className="h-4 w-4" />
                 {addingPlan ? "Adding..." : "Add to weekly plan"}
@@ -276,7 +301,7 @@ function RecipeDetailContent() {
             </form>
 
             {planSuccess && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#E8F3EC] px-3.5 py-2.5 text-xs font-medium text-[#1B4332]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#EAF5DF] px-3.5 py-2.5 text-xs font-semibold text-[#1B4332]">
                 <span className="inline-flex items-center gap-1.5">
                   <CheckCircle2 className="h-4 w-4" />
                   {planSuccess}
@@ -292,47 +317,56 @@ function RecipeDetailContent() {
 
       {/* Ingredients + Instructions */}
       <div className="grid gap-6 lg:grid-cols-12">
-        <section className="rounded-2xl border border-[#E5DCCD] bg-white p-6 shadow-sm lg:col-span-5">
-          <h2 className="text-lg font-bold text-[#1F2924]">
+        <section className="rounded-3xl border border-[#EAE6DC] bg-white p-6 shadow-xs lg:col-span-5">
+          <h2 className="text-lg font-extrabold text-[#1E241E]">
             Ingredients ({recipe.ingredients.length})
           </h2>
           <p className="mt-1 text-xs text-[#5C6460]">
             Quantities are scaled for {recipe.servings} servings.
           </p>
 
-          <ul className="mt-4 divide-y divide-[#F0E8DC]">
+          <ul className="mt-4 divide-y divide-[#EFECE3]">
             {recipe.ingredients.map((ing) => {
+              const norm = ing.normalized_name.toLowerCase();
               const inFridge =
-                availableNormalized.has(ing.normalized_name.toLowerCase()) ||
+                availableNormalized.has(norm) ||
                 availableNormalized.has(ing.name.toLowerCase());
+              const isExpiring = expiringNormalized.has(norm);
+
               return (
                 <li key={ing.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-                  <div>
-                    <span className="font-medium text-[#1F2924]">{ing.name}</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold text-[#1E241E]">{ing.name}</span>
                     {!ing.is_required && (
-                      <span className="ml-2 rounded bg-[#F3ECE1] px-1.5 py-0.5 text-[11px] font-medium text-[#5C6460]">
+                      <span className="rounded bg-[#F8F5EE] px-1.5 py-0.5 text-[11px] font-medium text-[#5C6460]">
                         Optional
                       </span>
                     )}
                     {inFridge && (
-                      <span className="ml-2 rounded bg-[#E8F3EC] px-1.5 py-0.5 text-[11px] font-semibold text-[#1B4332]">
+                      <span className="rounded bg-[#EAF5DF] px-1.5 py-0.5 text-[11px] font-bold text-[#1B4332]">
                         In fridge
                       </span>
                     )}
+                    {isExpiring && (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-[#FFF3DB] px-1.5 py-0.5 text-[11px] font-bold text-[#8A4B08]">
+                        <AlertTriangle className="h-3 w-3" />
+                        Expiring soon
+                      </span>
+                    )}
                   </div>
-                  <span className="shrink-0 font-semibold text-[#2D6A4F]">{ing.quantity}</span>
+                  <span className="shrink-0 font-bold text-[#2D6A4F]">{ing.quantity}</span>
                 </li>
               );
             })}
           </ul>
         </section>
 
-        <section className="rounded-2xl border border-[#E5DCCD] bg-white p-6 shadow-sm lg:col-span-7">
-          <h2 className="text-lg font-bold text-[#1F2924]">Step-by-Step Instructions</h2>
+        <section className="rounded-3xl border border-[#EAE6DC] bg-white p-6 shadow-xs lg:col-span-7">
+          <h2 className="text-lg font-extrabold text-[#1E241E]">Step-by-Step Instructions</h2>
           <ol className="mt-4 space-y-4">
             {recipe.instructions.map((step, idx) => (
               <li key={idx} className="flex gap-3.5">
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#2D6A4F] text-xs font-bold text-white">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#C2EB74] text-xs font-extrabold text-[#1E241E]">
                   {idx + 1}
                 </span>
                 <p className="pt-0.5 text-sm leading-relaxed text-[#37423C]">{step}</p>

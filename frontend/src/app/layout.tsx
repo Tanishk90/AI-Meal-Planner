@@ -1,9 +1,8 @@
-import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { AppShell } from "@/components/AppShell";
 import { FridgeProvider } from "@/components/FridgeContext";
-import { Navbar } from "@/components/Navbar";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -27,17 +26,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="flex min-h-full flex-col bg-[#FAF6F0] text-[#1F2924]">
+      <body className="min-h-full bg-[#EFECE3] text-[#1E241E]">
         <FridgeProvider>
-          <Suspense fallback={<div className="h-16 border-b border-[#E5DCCD] bg-[#FAF6F0]" />}>
-            <Navbar />
-          </Suspense>
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
-            {children}
-          </main>
-          <footer className="border-t border-[#E5DCCD] bg-[#F3ECE1]/60 py-5 text-center text-xs text-[#5C6460]">
-            Fridge to Feast • Confirm visible ingredients before cooking • No freshness or food safety estimates are inferred from photos
-          </footer>
+          <AppShell>{children}</AppShell>
         </FridgeProvider>
       </body>
     </html>

@@ -25,16 +25,23 @@ Rules:
 1. List ONLY ingredients that are visibly present in the image.
 2. Do NOT invent or guess quantities, weights, expiration dates, freshness, spoilage, or food safety.
 3. Use simple common ingredient names (e.g., "Tomato", "Spinach", "Paneer", "Milk", "Egg", "Bell Pepper").
-4. Set "uncertain" to true if an item is partially hidden, blurry, far in the back, or inside a container/package whose contents are not 100% clear. Set "confidence" to "high", "medium", or "low".
-5. Add a short neutral "note" ONLY when uncertain is true (e.g., "Partially hidden behind jar — please confirm" or "Opaque container — verify contents"). Never mention freshness or safety.
+4. Set "confidence" to "high", "medium", or "low", and "confidence_score" as a decimal from 0.0 to 1.0 reflecting visual certainty.
+5. Set "uncertain" to true if an item is partially hidden, blurry, far in the back, or inside a container/package whose contents are not 100% clear.
+6. Add a short neutral "note" ONLY when uncertain is true (e.g., "Partially hidden behind jar — please confirm" or "Opaque container — verify contents"). Never mention freshness or safety.
 
 Return ONLY valid JSON in this exact format:
 {
   "ingredients": [
-    {"name": "Tomato", "confidence": "high", "uncertain": false, "note": null},
-    {"name": "Yogurt", "confidence": "low", "uncertain": true, "note": "Container label partially visible — please confirm"}
+    {"name": "Tomato", "confidence": "high", "confidence_score": 0.94, "uncertain": false, "note": null},
+    {"name": "Yogurt", "confidence": "low", "confidence_score": 0.38, "uncertain": true, "note": "Container label partially visible — please confirm"}
   ]
 }"""
+
+CONFIDENCE_DEFAULT_SCORES = {
+    "high": 0.92,
+    "medium": 0.65,
+    "low": 0.35,
+}
 
 
 def validate_image_upload(content: bytes, content_type: str | None, filename: str | None) -> str:
@@ -86,18 +93,39 @@ def validate_image_upload(content: bytes, content_type: str | None, filename: st
 
 
 def _parse_ai_json(raw_text: str) -> list[dict]:
-    """Extract JSON payload cleanly even if wrapped in markdown code fences."""
+    """Extract JSON payload cleanly even if wrapped in markdown fences or surrounding prose."""
     text = raw_text.strip()
     fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
     if fence_match:
         text = fence_match.group(1).strip()
 
-    parsed = json.loads(text)
-    if isinstance(parsed, dict) and isinstance(parsed.get("ingredients"), list):
-        return parsed["ingredients"]
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        obj_match = re.search(r"\{[\s\S]*\}", text)
+        arr_match = re.search(r"\[[\s\S]*\]", text)
+        candidate = obj_match.group(0) if obj_match else (arr_match.group(0) if arr_match else "")
+        if not candidate:
+            raise
+        parsed = json.loads(candidate)
+
+    if isinstance(parsed, dict):
+        for key in ("ingredients", "items", "detected_ingredients"):
+            if isinstance(parsed.get(key), list):
+                return parsed[key]
     if isinstance(parsed, list):
         return parsed
     raise ValueError("AI response JSON did not contain an 'ingredients' list.")
+
+
+def _coerce_confidence_score(raw_score: object, confidence: Literal["high", "medium", "low"]) -> float:
+    if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool):
+        val = float(raw_score)
+        if val > 1.0 and val <= 100.0:
+            val = val / 100.0
+        if 0.0 <= val <= 1.0:
+            return round(val, 2)
+    return CONFIDENCE_DEFAULT_SCORES[confidence]
 
 
 def _sanitize_detected_items(raw_items: list[dict]) -> list[DetectedIngredient]:
@@ -120,6 +148,7 @@ def _sanitize_detected_items(raw_items: list[dict]) -> list[DetectedIngredient]:
         confidence: Literal["high", "medium", "low"] = (
             raw_conf if raw_conf in {"high", "medium", "low"} else "medium"
         )
+        confidence_score = _coerce_confidence_score(entry.get("confidence_score"), confidence)
         uncertain = bool(entry.get("uncertain", False)) or confidence != "high"
         note = entry.get("note")
         clean_note = str(note).strip() if note else None
@@ -132,8 +161,10 @@ def _sanitize_detected_items(raw_items: list[dict]) -> list[DetectedIngredient]:
                 name=raw_name.title(),
                 normalized_name=norm,
                 confidence=confidence,
+                confidence_score=confidence_score,
                 uncertain=uncertain,
                 note=clean_note,
+                expires_on=None,
             )
         )
 
@@ -143,23 +174,25 @@ def _sanitize_detected_items(raw_items: list[dict]) -> list[DetectedIngredient]:
 def _build_demo_detections() -> ScanFridgeResponse:
     """Return realistic sample fridge detections in Demo Mode (no AI key required)."""
     sample = [
-        {"name": "Tomato", "confidence": "high", "uncertain": False, "note": None},
-        {"name": "Onion", "confidence": "high", "uncertain": False, "note": None},
-        {"name": "Spinach", "confidence": "high", "uncertain": False, "note": None},
-        {"name": "Paneer", "confidence": "high", "uncertain": False, "note": None},
-        {"name": "Bell Pepper", "confidence": "high", "uncertain": False, "note": None},
-        {"name": "Garlic", "confidence": "high", "uncertain": False, "note": None},
-        {"name": "Milk", "confidence": "high", "uncertain": False, "note": None},
-        {"name": "Egg", "confidence": "high", "uncertain": False, "note": None},
+        {"name": "Tomato", "confidence": "high", "confidence_score": 0.96, "uncertain": False, "note": None},
+        {"name": "Onion", "confidence": "high", "confidence_score": 0.94, "uncertain": False, "note": None},
+        {"name": "Spinach", "confidence": "high", "confidence_score": 0.91, "uncertain": False, "note": None},
+        {"name": "Paneer", "confidence": "high", "confidence_score": 0.90, "uncertain": False, "note": None},
+        {"name": "Bell Pepper", "confidence": "high", "confidence_score": 0.93, "uncertain": False, "note": None},
+        {"name": "Garlic", "confidence": "high", "confidence_score": 0.89, "uncertain": False, "note": None},
+        {"name": "Milk", "confidence": "high", "confidence_score": 0.92, "uncertain": False, "note": None},
+        {"name": "Egg", "confidence": "high", "confidence_score": 0.95, "uncertain": False, "note": None},
         {
             "name": "Yogurt",
             "confidence": "low",
+            "confidence_score": 0.38,
             "uncertain": True,
             "note": "Opaque container lid — please confirm contents before searching",
         },
         {
             "name": "Green Chili",
             "confidence": "medium",
+            "confidence_score": 0.64,
             "uncertain": True,
             "note": "Partially obscured in drawer — please confirm",
         },
@@ -191,6 +224,26 @@ async def _scan_with_gemini(content: bytes, mime_type: str, settings: Settings) 
         "generationConfig": {
             "temperature": 0.1,
             "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {
+                    "ingredients": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "name": {"type": "STRING"},
+                                "confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
+                                "confidence_score": {"type": "NUMBER"},
+                                "uncertain": {"type": "BOOLEAN"},
+                                "note": {"type": "STRING", "nullable": True},
+                            },
+                            "required": ["name", "confidence", "uncertain"],
+                        },
+                    }
+                },
+                "required": ["ingredients"],
+            },
         },
     }
 
@@ -198,17 +251,34 @@ async def _scan_with_gemini(content: bytes, mime_type: str, settings: Settings) 
         response = await client.post(url, params={"key": settings.gemini_api_key}, json=payload)
 
     if response.status_code >= 400:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Vision AI request failed (Gemini HTTP {response.status_code}). Check your GEMINI_API_KEY and model name.",
-        )
+        detail = f"Vision AI request failed (Gemini HTTP {response.status_code}). Check your GEMINI_API_KEY and model name."
+        try:
+            err_msg = response.json().get("error", {}).get("message")
+            if err_msg:
+                detail = (
+                    f"Vision AI request failed (Gemini HTTP {response.status_code}): {err_msg}. "
+                    "Check your GEMINI_API_KEY and model name."
+                )
+        except Exception:
+            pass
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail)
 
     data = response.json()
     try:
-        raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
-        raw_items = _parse_ai_json(raw_text)
+        candidates = data.get("candidates") or []
+        if not candidates:
+            block_reason = data.get("promptFeedback", {}).get("blockReason")
+            raise ValueError(
+                f"Gemini returned no candidates ({block_reason or 'empty response'})."
+            )
+        parts = candidates[0].get("content", {}).get("parts") or []
+        text_parts = [p["text"] for p in parts if isinstance(p, dict) and p.get("text")]
+        if not text_parts:
+            finish_reason = candidates[0].get("finishReason")
+            raise ValueError(f"Gemini returned no text output (finishReason={finish_reason}).")
+        raw_items = _parse_ai_json("\n".join(text_parts))
         ingredients = _sanitize_detected_items(raw_items)
-    except (KeyError, IndexError, ValueError, json.JSONDecodeError) as exc:
+    except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Could not parse ingredients from the AI vision response: {exc}",

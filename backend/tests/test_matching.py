@@ -103,3 +103,76 @@ def test_shopping_list_excludes_available_fridge_items(db_session):
     assert "bread" not in norms
     assert "berry" in norms
     assert "cheese" in norms
+
+
+def test_expiry_prioritization_and_saved_inventory_matching(db_session):
+    from datetime import date, timedelta
+    from app.models import FridgeIngredient
+
+    tomorrow = date.today() + timedelta(days=1)
+    next_week = date.today() + timedelta(days=9)
+
+    # Spinach is expiring tomorrow; Tomato/Onion/Oil are not expiring soon
+    db_session.add(
+        FridgeIngredient(
+            name="Spinach",
+            normalized_name="spinach",
+            confidence="high",
+            uncertain=False,
+            expires_on=tomorrow,
+            source="manual",
+        )
+    )
+    db_session.add(
+        FridgeIngredient(
+            name="Tomato",
+            normalized_name="tomato",
+            confidence="high",
+            uncertain=False,
+            expires_on=next_week,
+            source="manual",
+        )
+    )
+    db_session.add(
+        FridgeIngredient(
+            name="Onion",
+            normalized_name="onion",
+            confidence="high",
+            uncertain=False,
+            expires_on=next_week,
+            source="manual",
+        )
+    )
+    db_session.commit()
+
+    # With prioritize_expiring=True and use_saved_inventory=True,
+    # recipes using Spinach should rank at the top while match_score formula stays intact.
+    norm_input, prioritized = match_and_rank_recipes(
+        db_session,
+        [],
+        prioritize_expiring=True,
+        use_saved_inventory=True,
+    )
+    assert set(norm_input) == {"spinach", "tomato", "onion"}
+    assert len(prioritized) > 0
+    assert prioritized[0].expiring_match_count >= 1
+    assert "Spinach" in prioritized[0].expiring_ingredients_used
+    # Verify monotonic expiring_match_count descending
+    for earlier, later in zip(prioritized, prioritized[1:]):
+        assert earlier.expiring_match_count >= later.expiring_match_count
+
+    # Verify generate_shopping_list respects include_saved_fridge=True
+    parfait = db_session.query(Recipe).filter(Recipe.slug == "yogurt-berry-parfait").first()
+    palak = db_session.query(Recipe).filter(Recipe.slug == "palak-paneer").first()
+    assert parfait and palak
+    from app.models import MealPlanEntry
+
+    db_session.add(MealPlanEntry(day_of_week="Thursday", meal_slot="dinner", recipe_id=palak.id))
+    db_session.commit()
+
+    _, items = generate_shopping_list(db_session, [], include_saved_fridge=True)
+    norms = {item.normalized_name for item in items}
+    assert "spinach" not in norms
+    assert "tomato" not in norms
+    assert "onion" not in norms
+    assert "paneer" in norms

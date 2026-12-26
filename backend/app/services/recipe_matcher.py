@@ -1,7 +1,8 @@
 from collections import defaultdict
+from datetime import date
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import MealPlanEntry, Recipe, SavedRecipe
+from app.models import FridgeIngredient, MealPlanEntry, Recipe, SavedRecipe
 from app.schemas import (
     MatchedRecipeOut,
     RecipeDetailOut,
@@ -10,6 +11,8 @@ from app.schemas import (
     ShoppingListItem,
 )
 from app.services.ingredient_normalizer import normalize_ingredient, normalize_ingredient_list
+
+EXPIRING_SOON_DAYS = 3
 
 
 def build_recipe_summary(recipe: Recipe, saved_ids: set[int]) -> RecipeSummary:
@@ -76,15 +79,35 @@ def score_recipe(recipe: Recipe, available_normalized: set[str]) -> tuple[float,
     return match_score, available_count, total_required, available_names, missing_names
 
 
+def get_expiring_fridge_items(db: Session, today: date | None = None) -> tuple[set[str], list[str]]:
+    """Return normalized set and display names for saved fridge items expiring within 3 days."""
+    ref_day = today or date.today()
+    rows = db.query(FridgeIngredient).filter(FridgeIngredient.expires_on.isnot(None)).all()
+    expiring_norms: set[str] = set()
+    expiring_names: list[str] = []
+    for row in rows:
+        if row.expires_on is not None and (row.expires_on - ref_day).days <= EXPIRING_SOON_DAYS:
+            expiring_norms.add(row.normalized_name)
+            expiring_names.append(row.name)
+    return expiring_norms, expiring_names
+
+
 def match_and_rank_recipes(
     db: Session,
     raw_ingredients: list[str],
     vegetarian_only: bool = False,
     max_cooking_time: int | None = None,
+    prioritize_expiring: bool = False,
+    use_saved_inventory: bool = False,
 ) -> tuple[list[str], list[MatchedRecipeOut]]:
-    """Filter, score, and rank recipes by available required ingredients and match score."""
-    normalized_input = normalize_ingredient_list(raw_ingredients)
+    """Filter, score, and rank recipes by available required ingredients, match score, and optional expiry priority."""
+    effective_raw = list(raw_ingredients)
+    if use_saved_inventory and not effective_raw:
+        effective_raw = [row.name for row in db.query(FridgeIngredient).all()]
+
+    normalized_input = normalize_ingredient_list(effective_raw)
     available_set = set(normalized_input)
+    expiring_norms, _ = get_expiring_fridge_items(db)
 
     saved_ids = {row[0] for row in db.query(SavedRecipe.recipe_id).all()}
 
@@ -106,6 +129,14 @@ def match_and_rank_recipes(
         if available_set and available_count == 0:
             continue
 
+        expiring_used: list[str] = []
+        seen_expiring: set[str] = set()
+        for ing in recipe.ingredients:
+            norm = ing.normalized_name or normalize_ingredient(ing.name)
+            if norm in expiring_norms and norm in available_set and norm not in seen_expiring:
+                seen_expiring.add(norm)
+                expiring_used.append(ing.name)
+
         matched.append(
             MatchedRecipeOut(
                 id=recipe.id,
@@ -124,26 +155,52 @@ def match_and_rank_recipes(
                 total_required=total_required,
                 available_ingredients=avail_names,
                 missing_ingredients=missing_names,
+                expiring_ingredients_used=expiring_used,
+                expiring_match_count=len(expiring_used),
             )
         )
 
-    # Rank primarily by number of available required ingredients (and match percentage),
-    # breaking ties by higher match percentage, fewer missing items, and faster cooking time.
-    matched.sort(
-        key=lambda r: (
-            -r.available_count,
-            -r.match_score,
-            len(r.missing_ingredients),
-            r.cooking_time_minutes,
-            r.title.lower(),
+    if prioritize_expiring:
+        matched.sort(
+            key=lambda r: (
+                -r.expiring_match_count,
+                -r.available_count,
+                -r.match_score,
+                len(r.missing_ingredients),
+                r.cooking_time_minutes,
+                r.title.lower(),
+            )
         )
-    )
+    else:
+        # Rank primarily by number of available required ingredients (and match percentage),
+        # using expiring ingredients as a smart tie-breaker.
+        matched.sort(
+            key=lambda r: (
+                -r.available_count,
+                -r.match_score,
+                -r.expiring_match_count,
+                len(r.missing_ingredients),
+                r.cooking_time_minutes,
+                r.title.lower(),
+            )
+        )
     return normalized_input, matched
 
 
-def generate_shopping_list(db: Session, available_ingredients: list[str]) -> tuple[int, list[ShoppingListItem]]:
+def generate_shopping_list(
+    db: Session,
+    available_ingredients: list[str],
+    include_saved_fridge: bool = False,
+) -> tuple[int, list[ShoppingListItem]]:
     """Aggregate missing ingredients across all scheduled meal plan entries."""
     available_set = set(normalize_ingredient_list(available_ingredients))
+    if include_saved_fridge:
+        saved_norms = {
+            row[0]
+            for row in db.query(FridgeIngredient.normalized_name).all()
+            if row[0]
+        }
+        available_set.update(saved_norms)
 
     entries = (
         db.query(MealPlanEntry)

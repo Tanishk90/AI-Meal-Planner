@@ -183,3 +183,220 @@ def test_save_recipe_and_weekly_planner_and_shopping_list_flow(client):
     unsave_resp = client.delete(f"/api/recipes/{recipe_id}/save")
     assert unsave_resp.status_code == 200
     assert unsave_resp.json()["is_saved"] is False
+
+
+def test_scan_fridge_gemini_success_parses_confidence_and_never_invents_expiry(db_session, monkeypatch):
+    import httpx
+    from fastapi.testclient import TestClient
+    from app.config import Settings, get_settings
+    from app.database import get_db
+    from app.main import create_app
+
+    class GeminiSuccessResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": (
+                                        '```json\n'
+                                        '{"ingredients": ['
+                                        '{"name": "Cherry Tomatoes", "confidence": "high", "confidence_score": 0.96, "uncertain": false, "note": null},'
+                                        '{"name": "Curd", "confidence": "low", "confidence_score": 0.41, "uncertain": true, "note": "Opaque tub"}'
+                                        "]}\n"
+                                        "```"
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    async def fake_post(self, *args, **kwargs):
+        return GeminiSuccessResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    test_settings = Settings(
+        database_url="sqlite://",
+        frontend_origins=["http://localhost:3000"],
+        ai_provider="gemini",
+        gemini_api_key="test-gemini-key",
+        auto_init_db=False,
+    )
+    app = create_app(settings_override=test_settings)
+    app.dependency_overrides[get_db] = lambda: (yield db_session)
+    app.dependency_overrides[get_settings] = lambda: test_settings
+
+    with TestClient(app) as ai_client:
+        resp = ai_client.post(
+            "/api/scan-fridge",
+            files={"file": ("fridge.png", _valid_png_bytes(), "image/png")},
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["mode"] == "ai"
+    assert body["is_demo"] is False
+    assert len(body["ingredients"]) == 2
+    assert body["ingredients"][0]["normalized_name"] == "tomato"
+    assert body["ingredients"][0]["confidence_score"] == 0.96
+    assert body["ingredients"][0]["expires_on"] is None
+    assert body["ingredients"][1]["normalized_name"] == "yogurt"
+    assert body["ingredients"][1]["uncertain"] is True
+
+
+def test_fridge_inventory_crud_persistence_and_expiry_flags(client):
+    from datetime import date, timedelta
+
+    soon_date = (date.today() + timedelta(days=2)).isoformat()
+    later_date = (date.today() + timedelta(days=10)).isoformat()
+
+    save_resp = client.put(
+        "/api/fridge-ingredients",
+        json={
+            "ingredients": [
+                {
+                    "name": "Baby Spinach",
+                    "confidence": "high",
+                    "confidence_score": 0.93,
+                    "uncertain": False,
+                    "expires_on": soon_date,
+                    "source": "demo",
+                },
+                {
+                    "name": "Spinach Leaves",
+                    "confidence": "high",
+                    "confidence_score": 0.9,
+                    "uncertain": False,
+                    "expires_on": soon_date,
+                    "source": "demo",
+                },
+                {
+                    "name": "Yogurt",
+                    "confidence": "low",
+                    "confidence_score": 0.38,
+                    "uncertain": True,
+                    "note": "Opaque container",
+                    "expires_on": later_date,
+                    "source": "demo",
+                },
+            ]
+        },
+    )
+    assert save_resp.status_code == 200
+    saved = save_resp.json()
+    # Baby Spinach and Spinach Leaves deduplicate on normalized_name == "spinach"
+    assert saved["total_items"] == 2
+    assert saved["expiring_soon_count"] == 1
+    assert saved["needs_review_count"] == 1
+    assert saved["items"][0]["normalized_name"] == "spinach"
+    assert saved["items"][0]["is_expiring_soon"] is True
+    assert saved["items"][0]["days_until_expiry"] == 2
+
+    # Verify persistence across GET
+    get_resp = client.get("/api/fridge-ingredients")
+    assert get_resp.status_code == 200
+    assert get_resp.json()["total_items"] == 2
+
+    yogurt_item = next(i for i in get_resp.json()["items"] if i["normalized_name"] == "yogurt")
+    patch_resp = client.patch(
+        f"/api/fridge-ingredients/{yogurt_item['id']}",
+        json={"uncertain": False, "expires_on": soon_date},
+    )
+    assert patch_resp.status_code == 200
+    patched = patch_resp.json()
+    assert patched["uncertain"] is False
+    assert patched["confidence"] == "high"
+    assert patched["is_expiring_soon"] is True
+
+    del_resp = client.delete(f"/api/fridge-ingredients/{yogurt_item['id']}")
+    assert del_resp.status_code == 204
+    assert client.get("/api/fridge-ingredients").json()["total_items"] == 1
+
+
+def test_match_recipes_prioritizes_expiring_ingredients_via_api(client):
+    from datetime import date, timedelta
+
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    client.put(
+        "/api/fridge-ingredients",
+        json={
+            "ingredients": [
+                {
+                    "name": "Spinach",
+                    "confidence": "high",
+                    "uncertain": False,
+                    "expires_on": tomorrow,
+                    "source": "manual",
+                },
+                {
+                    "name": "Tomato",
+                    "confidence": "high",
+                    "uncertain": False,
+                    "source": "manual",
+                },
+            ]
+        },
+    )
+
+    resp = client.post(
+        "/api/recipes/match",
+        json={
+            "ingredients": [],
+            "use_saved_inventory": True,
+            "prioritize_expiring": True,
+            "vegetarian_only": True,
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "Spinach" in body["expiring_soon_ingredients"]
+    assert body["total_results"] > 0
+    assert body["recipes"][0]["expiring_match_count"] >= 1
+    assert "Spinach" in body["recipes"][0]["expiring_ingredients_used"]
+
+
+def test_shopping_list_subtracts_saved_db_fridge_ingredients(client):
+    # Save Spinach and Tomato in DB fridge inventory
+    client.put(
+        "/api/fridge-ingredients",
+        json={
+            "ingredients": [
+                {"name": "Spinach", "confidence": "high", "uncertain": False, "source": "manual"},
+                {"name": "Tomato", "confidence": "high", "uncertain": False, "source": "manual"},
+            ]
+        },
+    )
+
+    # Plan Palak Paneer
+    recipes = client.get("/api/recipes").json()
+    palak = next(r for r in recipes if r["slug"] == "palak-paneer")
+    client.post(
+        "/api/meal-plan",
+        json={"day_of_week": "Wednesday", "meal_slot": "dinner", "recipe_id": palak["id"]},
+    )
+
+    # Without include_saved_fridge (legacy caller behavior), Spinach and Tomato stay in list
+    legacy_resp = client.post(
+        "/api/meal-plan/shopping-list",
+        json={"available_ingredients": []},
+    ).json()
+    legacy_norms = {item["normalized_name"] for item in legacy_resp["items"]}
+    assert "spinach" in legacy_norms
+    assert "tomato" in legacy_norms
+
+    # With include_saved_fridge=True, DB fridge items are automatically excluded
+    synced_resp = client.post(
+        "/api/meal-plan/shopping-list",
+        json={"available_ingredients": [], "include_saved_fridge": True},
+    ).json()
+    synced_norms = {item["normalized_name"] for item in synced_resp["items"]}
+    assert synced_resp["fridge_items_used"] == 2
+    assert "spinach" not in synced_norms
+    assert "tomato" not in synced_norms
+    assert "paneer" in synced_norms

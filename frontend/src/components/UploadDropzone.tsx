@@ -59,7 +59,7 @@ export function UploadDropzone({
   };
 
   return (
-    <div className="rounded-3xl border border-[#E5DCCD] bg-white p-5 shadow-sm sm:p-7">
+    <div className="h-full">
       <input
         ref={inputRef}
         type="file"
@@ -93,20 +93,20 @@ export function UploadDropzone({
             const file = e.dataTransfer.files?.[0];
             if (file) handleFile(file);
           }}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-12 text-center transition ${
+          className={`flex h-full min-h-[240px] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-5 py-7 text-center transition ${
             isDragging
-              ? "border-[#2D6A4F] bg-[#E8F3EC]"
-              : "border-[#D6CBB8] bg-[#FAF6F0] hover:border-[#2D6A4F] hover:bg-[#F3ECE1]"
+              ? "border-[#2D6A4F] bg-[#EAF5DF]"
+              : "border-[#D6D0C1] bg-white hover:border-[#2D6A4F] hover:bg-[#FAF8F2]"
           }`}
         >
-          <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#E8F3EC] text-[#2D6A4F]">
-            <ImagePlus className="h-7 w-7" />
+          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EAF5DF] text-[#2D6A4F]">
+            <ImagePlus className="h-6 w-6" />
           </span>
-          <p className="mt-4 text-base font-semibold text-[#1F2924]">
-            Drag and drop a fridge photo here
+          <p className="mt-3 text-sm font-bold text-[#1E241E]">
+            Drag &amp; drop a fridge photo
           </p>
-          <p className="mt-1 text-sm text-[#5C6460]">
-            or click to browse from your Mac (JPG, PNG, or WebP up to 10 MB)
+          <p className="mt-1 text-xs text-[#636B65]">
+            JPG, PNG, or WebP up to 10 MB
           </p>
           <button
             type="button"
@@ -114,36 +114,31 @@ export function UploadDropzone({
               e.stopPropagation();
               inputRef.current?.click();
             }}
-            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#2D6A4F] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1B4332]"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#2D6A4F] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#1B4332]"
           >
-            <Camera className="h-4 w-4" />
+            <Camera className="h-3.5 w-3.5" />
             Choose fridge photo
           </button>
         </div>
       ) : (
-        <div className="space-y-4">
-          <div className="overflow-hidden rounded-2xl border border-[#E5DCCD] bg-[#F3ECE1]">
+        <div className="flex h-full flex-col justify-between gap-3 rounded-2xl border border-[#EAE6DC] bg-white p-3">
+          <div className="overflow-hidden rounded-xl bg-[#F3ECE1]">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={previewUrl}
               alt="Selected fridge preview"
-              className="max-h-80 w-full object-contain"
+              className="h-44 w-full object-contain"
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="text-sm text-[#5C6460]">
-              {selectedFile ? (
-                <>
-                  <span className="font-medium text-[#1F2924]">{selectedFile.name}</span>{" "}
-                  <span>({Math.max(1, Math.round(selectedFile.size / 1024))} KB)</span>
-                </>
-              ) : (
-                <span>Photo ready to scan</span>
-              )}
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="truncate text-xs font-medium text-[#636B65]">
+              {selectedFile
+                ? `${selectedFile.name} (${Math.max(1, Math.round(selectedFile.size / 1024))} KB)`
+                : "Photo ready to scan"}
+            </span>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={isScanning}
@@ -151,27 +146,27 @@ export function UploadDropzone({
                   onClear();
                   inputRef.current?.click();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#D6CBB8] bg-white px-4 py-2.5 text-sm font-medium text-[#37423C] hover:bg-[#F3ECE1] disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-xl border border-[#E5E0D3] bg-white px-3 py-1.5 text-xs font-semibold text-[#37423C] hover:bg-[#F4F1E8] disabled:opacity-50"
               >
-                <RefreshCw className="h-4 w-4" />
-                Change photo
+                <RefreshCw className="h-3.5 w-3.5" />
+                Change
               </button>
 
               <button
                 type="button"
                 disabled={isScanning}
                 onClick={onScan}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#2D6A4F] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1B4332] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#C2EB74] px-3.5 py-1.5 text-xs font-bold text-[#1E241E] transition hover:bg-[#B2DF5C] disabled:opacity-60"
               >
                 {isScanning ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Scanning fridge...
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Scanning...
                   </>
                 ) : (
                   <>
-                    <Sparkles className="h-4 w-4" />
-                    Scan your fridge
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Scan photo
                   </>
                 )}
               </button>

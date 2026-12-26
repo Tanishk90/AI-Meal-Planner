@@ -1,0 +1,151 @@
+import type {
+  DayOfWeek,
+  HealthResponse,
+  MealPlanEntry,
+  MealSlot,
+  RecipeDetail,
+  RecipeMatchResponse,
+  RecipeSummary,
+  SavedRecipeEntry,
+  ScanFridgeResponse,
+  ShoppingListResponse,
+} from "./types";
+
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+).replace(/\/$/, "");
+
+export class ApiError extends Error {
+  status: number;
+  isNetworkError: boolean;
+
+  constructor(message: string, status = 0, isNetworkError = false) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.isNetworkError = isNetworkError;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const url = `${API_BASE_URL}${path}`;
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch {
+    throw new ApiError(
+      `Cannot reach the Fridge to Feast backend at ${API_BASE_URL}. Make sure the FastAPI server is running (uvicorn app.main:app --reload) and CORS allows this origin.`,
+      0,
+      true
+    );
+  }
+
+  if (!response.ok) {
+    let detail = `Request failed with status ${response.status}.`;
+    try {
+      const data = await response.json();
+      if (typeof data?.detail === "string") {
+        detail = data.detail;
+      }
+    } catch {
+      // Ignore JSON parse failure on non-JSON error responses
+    }
+    throw new ApiError(detail, response.status, false);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return (await response.json()) as T;
+}
+
+export async function getHealth(): Promise<HealthResponse> {
+  return request<HealthResponse>("/api/health", { cache: "no-store" });
+}
+
+export async function scanFridgePhoto(file: File): Promise<ScanFridgeResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return request<ScanFridgeResponse>("/api/scan-fridge", {
+    method: "POST",
+    body: formData,
+  });
+}
+
+export async function matchRecipes(params: {
+  ingredients: string[];
+  vegetarianOnly: boolean;
+  maxCookingTime: number | null;
+}): Promise<RecipeMatchResponse> {
+  return request<RecipeMatchResponse>("/api/recipes/match", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ingredients: params.ingredients,
+      vegetarian_only: params.vegetarianOnly,
+      max_cooking_time: params.maxCookingTime,
+    }),
+  });
+}
+
+export async function listRecipes(params?: {
+  vegetarianOnly?: boolean;
+  maxCookingTime?: number | null;
+}): Promise<RecipeSummary[]> {
+  const search = new URLSearchParams();
+  if (params?.vegetarianOnly) search.set("vegetarian_only", "true");
+  if (params?.maxCookingTime) search.set("max_cooking_time", String(params.maxCookingTime));
+  const qs = search.toString();
+  return request<RecipeSummary[]>(`/api/recipes${qs ? `?${qs}` : ""}`, {
+    cache: "no-store",
+  });
+}
+
+export async function getRecipeDetail(id: number): Promise<RecipeDetail> {
+  return request<RecipeDetail>(`/api/recipes/${id}`, { cache: "no-store" });
+}
+
+export async function saveRecipe(id: number): Promise<{ recipe_id: number; is_saved: boolean }> {
+  return request(`/api/recipes/${id}/save`, { method: "POST" });
+}
+
+export async function unsaveRecipe(id: number): Promise<{ recipe_id: number; is_saved: boolean }> {
+  return request(`/api/recipes/${id}/save`, { method: "DELETE" });
+}
+
+export async function listSavedRecipes(): Promise<SavedRecipeEntry[]> {
+  return request<SavedRecipeEntry[]>("/api/saved-recipes", { cache: "no-store" });
+}
+
+export async function getMealPlan(): Promise<MealPlanEntry[]> {
+  return request<MealPlanEntry[]>("/api/meal-plan", { cache: "no-store" });
+}
+
+export async function addToMealPlan(params: {
+  dayOfWeek: DayOfWeek;
+  mealSlot: MealSlot;
+  recipeId: number;
+}): Promise<MealPlanEntry> {
+  return request<MealPlanEntry>("/api/meal-plan", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      day_of_week: params.dayOfWeek,
+      meal_slot: params.mealSlot,
+      recipe_id: params.recipeId,
+    }),
+  });
+}
+
+export async function deleteMealPlanEntry(entryId: number): Promise<void> {
+  return request<void>(`/api/meal-plan/${entryId}`, { method: "DELETE" });
+}
+
+export async function getShoppingList(availableIngredients: string[]): Promise<ShoppingListResponse> {
+  return request<ShoppingListResponse>("/api/meal-plan/shopping-list", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ available_ingredients: availableIngredients }),
+  });
+}

@@ -1,0 +1,56 @@
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import get_settings
+from app.database import Base, SessionLocal, engine
+from app.routers import planner, recipes, scan
+from app.seed_data import seed_database
+
+
+def create_app(settings_override: Settings | None = None) -> FastAPI:
+    settings = settings_override or get_settings()
+
+    @asynccontextmanager
+    async def app_lifespan(_: FastAPI):
+        if settings.auto_init_db:
+            Base.metadata.create_all(bind=engine)
+            db = SessionLocal()
+            try:
+                seed_database(db)
+            finally:
+                db.close()
+        yield
+
+    app = FastAPI(
+        title="Fridge to Feast API",
+        description="Identify visible fridge ingredients, rank matching recipes, and plan weekly meals.",
+        version="1.0.0",
+        lifespan=app_lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.frontend_origins or ["http://localhost:3000"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    app.include_router(scan.router)
+    app.include_router(recipes.router)
+    app.include_router(planner.router)
+
+    @app.get("/api/health")
+    def health_check():
+        ai_configured = bool(settings.gemini_api_key or settings.openai_api_key)
+        return {
+            "status": "ok",
+            "ai_configured": ai_configured,
+            "mode": "ai" if ai_configured else "demo",
+        }
+
+    return app
+
+
+app = create_app()

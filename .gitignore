@@ -1,0 +1,17 @@
+# Dependencies & build artifacts
+node_modules/
+frontend/.next/
+frontend/out/
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Environment files (never commit API keys or DB passwords)
+.env
+.env.local
+backend/.env
+frontend/.env.local
+
+# macOS
+.DS_Store

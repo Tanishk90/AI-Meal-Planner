@@ -29,9 +29,12 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         lifespan=app_lifespan,
     )
 
-    app.add_middleware(
+   app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.frontend_origins or ["http://localhost:3000"],
+        allow_origins=[
+            "http://localhost:3000",
+            "https://ai-meal-planner-j40qrkoqc-self-a63d.vercel.app"
+        ],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

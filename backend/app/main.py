@@ -29,7 +29,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         lifespan=app_lifespan,
     )
 
-   app.add_middleware(
+    app.add_middleware(
         CORSMiddleware,
         allow_origins=[
             "http://localhost:3000",

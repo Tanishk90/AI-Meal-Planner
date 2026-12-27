@@ -6,6 +6,17 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+
+def normalize_gemini_model(raw_model: str | None) -> str:
+    """Normalize configured Gemini model name and fall back to a supported default."""
+    cleaned = (raw_model or "").strip().strip("\"'")
+    if cleaned.startswith("models/"):
+        cleaned = cleaned[len("models/") :].strip()
+    return cleaned or DEFAULT_GEMINI_MODEL
+
+
 def normalize_database_url(raw_url: str) -> str:
     """Ensure PostgreSQL URLs work cleanly with SQLAlchemy + psycopg v3."""
     url = raw_url.strip()
@@ -71,10 +82,21 @@ class Settings:
         default_factory=lambda: os.getenv("FRONTEND_ORIGIN_REGEX", "").strip()
     )
     ai_provider: str = field(default_factory=lambda: os.getenv("AI_PROVIDER", "auto").strip().lower())
-    gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip())
-    gemini_model: str = field(default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip())
-    openai_api_key: str = field(default_factory=lambda: os.getenv("OPENAI_API_KEY", "").strip())
-    openai_model: str = field(default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip())
+    gemini_api_key: str = field(
+        default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip().strip("\"'")
+    )
+    gemini_model: str = field(
+        default_factory=lambda: normalize_gemini_model(
+            os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+        )
+    )
+    openai_api_key: str = field(
+        default_factory=lambda: os.getenv("OPENAI_API_KEY", "").strip().strip("\"'")
+    )
+    openai_model: str = field(
+        default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip().strip("\"'")
+        or "gpt-4o-mini"
+    )
     auto_init_db: bool = field(
         default_factory=lambda: os.getenv("AUTO_INIT_DB", "true").strip().lower() in {"1", "true", "yes"}
     )

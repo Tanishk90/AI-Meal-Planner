@@ -7,7 +7,7 @@ from typing import Literal
 import httpx
 from fastapi import HTTPException, status
 
-from app.config import Settings
+from app.config import DEFAULT_GEMINI_MODEL, Settings, normalize_gemini_model
 from app.schemas import DetectedIngredient, ScanFridgeResponse
 from app.services.ingredient_normalizer import normalize_ingredient
 
@@ -209,9 +209,28 @@ def _build_demo_detections() -> ScanFridgeResponse:
     )
 
 
+GEMINI_FALLBACK_MODELS = (DEFAULT_GEMINI_MODEL, "gemini-3.5-flash")
+
+
+def _extract_gemini_error_message(response: httpx.Response) -> str | None:
+    try:
+        err_msg = response.json().get("error", {}).get("message")
+        if isinstance(err_msg, str) and err_msg.strip():
+            return err_msg.strip()
+    except Exception:
+        pass
+    return None
+
+
+def _is_retired_gemini_model_error(status_code: int, err_msg: str | None) -> bool:
+    if status_code != 404 or not err_msg:
+        return False
+    lowered = err_msg.lower()
+    return "no longer available" in lowered or "deprecated" in lowered
+
+
 async def _scan_with_gemini(content: bytes, mime_type: str, settings: Settings) -> ScanFridgeResponse:
     encoded = base64.b64encode(content).decode("utf-8")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent"
     payload = {
         "contents": [
             {
@@ -247,21 +266,35 @@ async def _scan_with_gemini(content: bytes, mime_type: str, settings: Settings) 
         },
     }
 
-    async with httpx.AsyncClient(timeout=35.0) as client:
-        response = await client.post(url, params={"key": settings.gemini_api_key}, json=payload)
+    primary_model = normalize_gemini_model(settings.gemini_model)
+    candidate_models = [primary_model]
+    for fallback in GEMINI_FALLBACK_MODELS:
+        if fallback not in candidate_models:
+            candidate_models.append(fallback)
 
-    if response.status_code >= 400:
-        detail = f"Vision AI request failed (Gemini HTTP {response.status_code}). Check your GEMINI_API_KEY and model name."
-        try:
-            err_msg = response.json().get("error", {}).get("message")
-            if err_msg:
-                detail = (
-                    f"Vision AI request failed (Gemini HTTP {response.status_code}): {err_msg}. "
-                    "Check your GEMINI_API_KEY and model name."
-                )
-        except Exception:
-            pass
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail)
+    response: httpx.Response | None = None
+    used_model = primary_model
+    async with httpx.AsyncClient(timeout=35.0) as client:
+        for idx, model in enumerate(candidate_models):
+            used_model = model
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            response = await client.post(url, params={"key": settings.gemini_api_key}, json=payload)
+            if response.status_code < 400:
+                break
+            err_msg = _extract_gemini_error_message(response)
+            has_next = idx + 1 < len(candidate_models)
+            if has_next and _is_retired_gemini_model_error(response.status_code, err_msg):
+                continue
+            detail = (
+                f"Vision AI request failed (Gemini HTTP {response.status_code}): "
+                f"{err_msg.rstrip('.')}. Check your GEMINI_API_KEY and model name."
+                if err_msg
+                else f"Vision AI request failed (Gemini HTTP {response.status_code}). "
+                "Check your GEMINI_API_KEY and model name."
+            )
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail)
+
+    assert response is not None
 
     data = response.json()
     try:
@@ -286,7 +319,7 @@ async def _scan_with_gemini(content: bytes, mime_type: str, settings: Settings) 
 
     return ScanFridgeResponse(
         mode="ai",
-        provider=f"gemini:{settings.gemini_model}",
+        provider=f"gemini:{used_model}",
         is_demo=False,
         notice=None,
         ingredients=ingredients,

@@ -444,3 +444,129 @@ def test_cors_allows_vercel_origins_and_normalized_custom_origins(db_session):
         )
         assert custom_pre.status_code == 200
         assert custom_pre.headers.get("access-control-allow-origin") == "https://custom-kitchen.com"
+
+
+def test_gemini_model_normalization_and_retired_model_fallback(db_session, monkeypatch):
+    import httpx
+    from fastapi.testclient import TestClient
+    from app.config import DEFAULT_GEMINI_MODEL, Settings, get_settings, normalize_gemini_model
+    from app.database import get_db
+    from app.main import create_app
+
+    assert DEFAULT_GEMINI_MODEL == "gemini-3.5-flash-lite"
+    assert normalize_gemini_model("models/gemini-3.5-flash-lite") == "gemini-3.5-flash-lite"
+    assert normalize_gemini_model('  "gemini-3.5-flash"  ') == "gemini-3.5-flash"
+    assert normalize_gemini_model("") == "gemini-3.5-flash-lite"
+
+    called_urls: list[str] = []
+
+    class Deprecated404Response:
+        status_code = 404
+
+        def json(self):
+            return {
+                "error": {
+                    "message": (
+                        "This model models/gemini-2.5-flash is no longer available to new users. "
+                        "Please update your code to use models/gemini-3.5-flash-lite."
+                    )
+                }
+            }
+
+    class SuccessResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": (
+                                        '{"ingredients": [{"name": "Tomato", "confidence": "high", '
+                                        '"confidence_score": 0.95, "uncertain": false, "note": null}]}'
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        called_urls.append(url)
+        if "gemini-2.5-flash" in url:
+            return Deprecated404Response()
+        return SuccessResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    test_settings = Settings(
+        database_url="sqlite://",
+        frontend_origins=["http://localhost:3000"],
+        ai_provider="gemini",
+        gemini_api_key="test-gemini-key",
+        gemini_model="models/gemini-2.5-flash",
+        auto_init_db=False,
+    )
+    app = create_app(settings_override=test_settings)
+    app.dependency_overrides[get_db] = lambda: (yield db_session)
+    app.dependency_overrides[get_settings] = lambda: test_settings
+
+    with TestClient(app) as ai_client:
+        resp = ai_client.post(
+            "/api/scan-fridge",
+            files={"file": ("fridge.png", _valid_png_bytes(), "image/png")},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["provider"] == "gemini:gemini-3.5-flash-lite"
+    assert len(called_urls) == 2
+    assert called_urls[0].endswith("/models/gemini-2.5-flash:generateContent")
+    assert called_urls[1].endswith("/models/gemini-3.5-flash-lite:generateContent")
+
+
+def test_gemini_non_retired_404_surfaces_error(db_session, monkeypatch):
+    import httpx
+    from fastapi.testclient import TestClient
+    from app.config import Settings, get_settings
+    from app.database import get_db
+    from app.main import create_app
+
+    called_urls: list[str] = []
+
+    class NotFoundResponse:
+        status_code = 404
+
+        def json(self):
+            return {"error": {"message": "models/typo-model is not found for API version v1beta."}}
+
+    async def fake_post(self, url, *args, **kwargs):
+        called_urls.append(url)
+        return NotFoundResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    test_settings = Settings(
+        database_url="sqlite://",
+        frontend_origins=["http://localhost:3000"],
+        ai_provider="gemini",
+        gemini_api_key="test-gemini-key",
+        gemini_model="typo-model",
+        auto_init_db=False,
+    )
+    app = create_app(settings_override=test_settings)
+    app.dependency_overrides[get_db] = lambda: (yield db_session)
+    app.dependency_overrides[get_settings] = lambda: test_settings
+
+    with TestClient(app) as ai_client:
+        resp = ai_client.post(
+            "/api/scan-fridge",
+            files={"file": ("fridge.png", _valid_png_bytes(), "image/png")},
+        )
+
+    assert resp.status_code == 502
+    assert len(called_urls) == 1
+    assert "typo-model" in resp.json()["detail"]

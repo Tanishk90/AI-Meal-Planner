@@ -33,6 +33,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=[
             "http://localhost:3000",
+            "http://localhost:5173",
             "https://ai-meal-planner-j40qrkoqc-self-a63d.vercel.app"
         ],
         allow_credentials=True,

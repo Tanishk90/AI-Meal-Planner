@@ -16,7 +16,9 @@ import type {
 
 export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
-).replace(/\/$/, "");
+)
+  .trim()
+  .replace(/\/$/, "");
 
 export class ApiError extends Error {
   status: number;
@@ -30,17 +32,58 @@ export class ApiError extends Error {
   }
 }
 
+function buildUnreachableMessage(): string {
+  const isLocal =
+    API_BASE_URL.includes("localhost") || API_BASE_URL.includes("127.0.0.1");
+  if (isLocal) {
+    return `Cannot reach the Fridge to Feast backend at ${API_BASE_URL}. Make sure the local FastAPI server is running (uvicorn app.main:app --reload --port 8000).`;
+  }
+  return `Cannot reach the Fridge to Feast backend at ${API_BASE_URL}. If deployed on Render free tier, the service may be waking up (wait 30s and retry), or check that FRONTEND_ORIGINS on Render includes this frontend URL.`;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${API_BASE_URL}${path}`;
-  let response: Response;
-  try {
-    response = await fetch(url, init);
-  } catch {
-    throw new ApiError(
-      `Cannot reach the Fridge to Feast backend at ${API_BASE_URL}. Make sure the FastAPI server is running (uvicorn app.main:app --reload) and CORS allows this origin.`,
-      0,
-      true
-    );
+  const isLocal =
+    API_BASE_URL.includes("localhost") || API_BASE_URL.includes("127.0.0.1");
+  const method = (init?.method || "GET").toUpperCase();
+  const maxAttempts = method === "GET" ? 2 : 1;
+
+  let response: Response | null = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      response = await fetch(url, init);
+      // Retry once if a sleeping Render container returns 502/503/504 on GET
+      if (
+        attempt < maxAttempts &&
+        (response.status === 502 || response.status === 503 || response.status === 504)
+      ) {
+        await new Promise((r) => setTimeout(r, 2000));
+        continue;
+      }
+      break;
+    } catch {
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 2000));
+        continue;
+      }
+      // On remote deployments, fall back to same-origin Next.js proxy if browser CORS blocks direct fetch
+      if (!isLocal && typeof window !== "undefined") {
+        try {
+          const proxyResp = await fetch(`/api/proxy${path}`, init);
+          if (proxyResp.status !== 502) {
+            response = proxyResp;
+            break;
+          }
+        } catch {
+          // Proxy also failed; fall through to unreachable error
+        }
+      }
+      throw new ApiError(buildUnreachableMessage(), 0, true);
+    }
+  }
+
+  if (!response) {
+    throw new ApiError(buildUnreachableMessage(), 0, true);
   }
 
   if (!response.ok) {

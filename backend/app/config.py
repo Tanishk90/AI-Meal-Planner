@@ -1,4 +1,5 @@
 import os
+import re
 from dataclasses import dataclass, field
 from dotenv import load_dotenv
 
@@ -15,6 +16,36 @@ def normalize_database_url(raw_url: str) -> str:
     return url
 
 
+def parse_frontend_origins(raw_origins: str) -> list[str]:
+    """Parse comma-separated origins, stripping accidental quotes, spaces, and trailing slashes."""
+    origins: list[str] = []
+    for item in raw_origins.split(","):
+        cleaned = item.strip().strip("\"'").rstrip("/")
+        if cleaned and cleaned not in origins:
+            origins.append(cleaned)
+    return origins
+
+
+def build_cors_origin_regex(
+    origins: list[str],
+    allow_vercel_origins: bool = True,
+    extra_regex: str = "",
+) -> str | None:
+    """Build a combined regex allowing Vercel deployment URLs and any wildcard entries."""
+    patterns: list[str] = []
+    if allow_vercel_origins:
+        patterns.append(r"https://(?:[a-zA-Z0-9-]+\.)+vercel\.app")
+    if extra_regex.strip():
+        patterns.append(extra_regex.strip())
+    for origin in origins:
+        if "*" in origin and origin != "*":
+            escaped = re.escape(origin).replace(r"\*", r"[a-zA-Z0-9.-]+")
+            patterns.append(escaped)
+    if not patterns:
+        return None
+    return "^(?:" + "|".join(patterns) + ")$"
+
+
 @dataclass
 class Settings:
     database_url: str = field(
@@ -26,11 +57,18 @@ class Settings:
         )
     )
     frontend_origins: list[str] = field(
-        default_factory=lambda: [
-            origin.strip().rstrip("/")
-            for origin in os.getenv("FRONTEND_ORIGINS", "http://localhost:3000").split(",")
-            if origin.strip()
-        ]
+        default_factory=lambda: parse_frontend_origins(
+            os.getenv("FRONTEND_ORIGINS")
+            or os.getenv("FRONTEND_ORIGIN")
+            or "http://localhost:3000"
+        )
+    )
+    allow_vercel_origins: bool = field(
+        default_factory=lambda: os.getenv("ALLOW_VERCEL_ORIGINS", "true").strip().lower()
+        in {"1", "true", "yes"}
+    )
+    frontend_origin_regex: str = field(
+        default_factory=lambda: os.getenv("FRONTEND_ORIGIN_REGEX", "").strip()
     )
     ai_provider: str = field(default_factory=lambda: os.getenv("AI_PROVIDER", "auto").strip().lower())
     gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip())

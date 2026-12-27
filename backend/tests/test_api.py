@@ -400,3 +400,47 @@ def test_shopping_list_subtracts_saved_db_fridge_ingredients(client):
     assert "spinach" not in synced_norms
     assert "tomato" not in synced_norms
     assert "paneer" in synced_norms
+
+
+def test_cors_allows_vercel_origins_and_normalized_custom_origins(db_session):
+    from fastapi.testclient import TestClient
+    from app.config import Settings, get_settings, parse_frontend_origins
+    from app.database import get_db
+    from app.main import create_app
+
+    parsed = parse_frontend_origins(' "https://custom-kitchen.com/", https://app.example.org ')
+    assert parsed == ["https://custom-kitchen.com", "https://app.example.org"]
+
+    test_settings = Settings(
+        database_url="sqlite://",
+        frontend_origins=parsed,
+        allow_vercel_origins=True,
+        auto_init_db=False,
+    )
+    app = create_app(settings_override=test_settings)
+    app.dependency_overrides[get_db] = lambda: (yield db_session)
+    app.dependency_overrides[get_settings] = lambda: test_settings
+
+    with TestClient(app) as cors_client:
+        # Vercel preview URL preflight
+        vercel_origin = "https://ai-meal-planner-git-main-tanishk.vercel.app"
+        pre = cors_client.options(
+            "/api/recipes",
+            headers={
+                "Origin": vercel_origin,
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert pre.status_code == 200
+        assert pre.headers.get("access-control-allow-origin") == vercel_origin
+
+        # Custom origin normalized without trailing slash
+        custom_pre = cors_client.options(
+            "/api/recipes",
+            headers={
+                "Origin": "https://custom-kitchen.com",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert custom_pre.status_code == 200
+        assert custom_pre.headers.get("access-control-allow-origin") == "https://custom-kitchen.com"

@@ -171,12 +171,12 @@ npm run build
    - `NEXT_PUBLIC_API_URL`: `https://fridge-to-feast-api.onrender.com` *(your Render backend URL, with no trailing slash)*
 4. Deploy and copy your Vercel site URL, e.g. `https://fridge-to-feast.vercel.app`.
 
-### 3. Allow the Vercel Origin in Render CORS
+### 3. Allow Your Frontend Origin in Render CORS
 
-Go back to your Render Web Service **Environment Variables** and update `FRONTEND_ORIGINS` so it includes your live Vercel domain (comma-separated if keeping localhost):
+`ALLOW_VERCEL_ORIGINS=true` is enabled by default so `https://*.vercel.app` deployments (including Vercel preview URLs) work automatically. If you use a custom domain on Vercel, add it to `FRONTEND_ORIGINS` on Render (comma-separated, with `https://` and no trailing slash):
 
 ```env
-FRONTEND_ORIGINS=https://fridge-to-feast.vercel.app,http://localhost:3000
+FRONTEND_ORIGINS=https://your-custom-domain.com,https://fridge-to-feast.vercel.app,http://localhost:3000
 ```
 
 Save changes in Render so the backend restarts with the updated CORS origin.
